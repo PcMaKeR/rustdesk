@@ -437,6 +437,30 @@ class _DesktopTabState extends State<DesktopTab>
     super.onWindowResized();
   }
 
+  bool _portableCloseAsking = false;
+
+  /// true: really exit ("Kapat"), false: keep running ("Küçült", default).
+  Future<bool> _confirmPortableClose() async {
+    if (await windowManager.isMinimized()) await windowManager.restore();
+    await windowManager.show();
+    await windowManager.focus();
+    final res = await gFFI.dialogManager.show<bool>((setState, close, context) {
+      return CustomAlertDialog(
+        title: const Text('Uzaktan destek'),
+        content: const Text(
+            'Bu pencereyi kapatırsanız destek ekibi bilgisayarınıza bağlanamaz. '
+            'Destek bitmediyse pencereyi küçültün.'),
+        actions: [
+          dialogButton('Kapat', onPressed: () => close(true), isOutline: true),
+          dialogButton('Küçült', onPressed: () => close(false)),
+        ],
+        onSubmit: () => close(false),
+        onCancel: () => close(false),
+      );
+    });
+    return res == true;
+  }
+
   @override
   void onWindowClose() async {
     mainWindowClose() async => await windowManager.hide();
@@ -473,6 +497,28 @@ class _DesktopTabState extends State<DesktopTab>
     }
 
     if (await _isLinuxWindowClosed()) return;
+
+    // Metesoft: not installed, hiding the main window ends the process
+    // (onActiveWindowChanged in common.dart), so support could no longer connect. Ask first.
+    if (isWindows &&
+        tabType == DesktopTabType.main &&
+        !bind.mainIsInstalled()) {
+      if (_portableCloseAsking) return;
+      _portableCloseAsking = true;
+      // If the dialog cannot be shown, keep upstream behaviour.
+      bool reallyClose = true;
+      try {
+        reallyClose = await _confirmPortableClose();
+      } catch (e) {
+        debugPrint('portable close confirm failed: $e');
+      } finally {
+        _portableCloseAsking = false;
+      }
+      if (!reallyClose) {
+        await windowManager.minimize();
+        return;
+      }
+    }
 
     await _saveFrame(flush: true);
 
